@@ -1,0 +1,482 @@
+<!DOCTYPE html>
+<html lang="ms">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sistem Tempahan Bilik Khas - SK Simpang Empat</title>
+    
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <script src="https://unpkg.com/lucide@latest"></script>
+
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;800;900&display=swap" rel="stylesheet">
+
+    <style>
+        body { font-family: 'Inter', sans-serif; }
+        .custom-scrollbar::-webkit-scrollbar { width: 4px; }
+        .custom-scrollbar::-webkit-scrollbar-track { background: #f1f1f1; }
+        .custom-scrollbar::-webkit-scrollbar-thumb { background: #888; border-radius: 4px; }
+        .custom-scrollbar::-webkit-scrollbar-thumb:hover { background: #555; }
+        .animate-fade-in { animation: fadeIn 0.3s ease-in-out; }
+        @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+    </style>
+</head>
+<body class="bg-gray-50 text-gray-800 pb-20 selection:bg-indigo-100 selection:text-indigo-800">
+
+    <div id="app-container"></div>
+
+    <div id="modal-container"></div>
+
+<script>
+    // --- SUPABASE CONFIGURATION (DATA ANDA) ---
+    const SUPABASE_URL = 'https://oalmjoylvwqkrquwpire.supabase.co';
+    const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im9hbG1qb3lsdndxa3JxdXdwaXJlIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjcwOTY5NjcsImV4cCI6MjA4MjY3Mjk2N30.0dxjXQpcJGmnlBzVc2mjPbIf7Yba686pMWC_vDscd3w';
+    
+    // Initialize Client
+    const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+
+    // --- APP CONFIGURATION ---
+    const SCHOOL_NAME = "SK SIMPANG EMPAT";
+    
+    const CLASS_OPTIONS = [
+      "1 Ikhlas", "1 Setia", "2 Maju", "2 Perkasa",
+      "3 Naim", "3 Aktif", "4 Gigih", "4 Ehsan",
+      "5 Mahir", "5 Pintar", "6 Arif", "6 Tekun"
+    ];
+    
+    const SUBJECT_OPTIONS = [
+      "SN", "BM", "BI", "BA", "MT", "PSV", 
+      "P Mrl", "PAI", "TASMIK", "RBT", "SEJ", "P Mzk"
+    ];
+
+    const ROOMS = [
+      { id: 'jqaf', name: 'Bilik J-Qaf', icon: 'moon', color: 'bg-emerald-100 text-emerald-800 border-emerald-300 hover:bg-emerald-200', headerColor: 'bg-emerald-500' },
+      { id: 'pss', name: 'Pusat Sumber', icon: 'book-open', color: 'bg-amber-100 text-amber-800 border-amber-300 hover:bg-amber-200', headerColor: 'bg-amber-500' },
+      { id: 'makmal', name: 'Makmal Komputer', icon: 'monitor', color: 'bg-sky-100 text-sky-800 border-sky-300 hover:bg-sky-200', headerColor: 'bg-sky-500' },
+      { id: 'smart', name: 'Bilik Smartroom', icon: 'cpu', color: 'bg-indigo-100 text-indigo-800 border-indigo-300 hover:bg-indigo-200', headerColor: 'bg-indigo-500' },
+      { id: 'rbt', name: 'Bilik RBT', icon: 'wrench', color: 'bg-orange-100 text-orange-800 border-orange-300 hover:bg-orange-200', headerColor: 'bg-orange-500' },
+      { id: 'surau', name: 'Surau', icon: 'users', color: 'bg-teal-100 text-teal-800 border-teal-300 hover:bg-teal-200', headerColor: 'bg-teal-500' },
+    ];
+
+    const DAYS = ['ISNIN', 'SELASA', 'RABU', 'KHAMIS', 'JUMAAT'];
+    const PERIODS = Array.from({ length: 12 }, (_, i) => i + 1);
+    const MONTH_NAMES = ["Januari", "Februari", "Mac", "April", "Mei", "Jun", "Julai", "Ogos", "September", "Oktober", "November", "Disember"];
+
+    // --- STATE MANAGEMENT ---
+    let state = {
+        viewMode: 'timetable',
+        selectedRoom: ROOMS[0],
+        currentWeekStart: new Date('2026-01-05'),
+        calendarMonth: new Date('2026-01-01'),
+        bookings: [],
+        modal: { isOpen: false, day: null, date: null, period: null },
+        isLoading: false
+    };
+
+    // --- DATABASE FUNCTIONS (SUPABASE) ---
+
+    async function loadData() {
+        state.isLoading = true;
+        // Panggil data dari Supabase
+        const { data, error } = await supabase
+            .from('bookings')
+            .select('*');
+
+        if (error) {
+            console.error('Error fetching:', error);
+            // Jangan alert jika table belum wujud (supaya tak ganggu first run)
+            if(error.code !== 'PGRST116') alert('Gagal memuat turun data. Pastikan table "bookings" wujud.');
+        } else {
+            state.bookings = data || [];
+            renderApp();
+        }
+        state.isLoading = false;
+    }
+
+    // Helper: Cari booking spesifik
+    function getBooking(roomId, dateStr, period) {
+        return state.bookings.find(b => 
+            b.room_id === roomId && 
+            b.date_str === dateStr && 
+            parseInt(b.period) === parseInt(period)
+        );
+    }
+
+    // --- HELPER FUNCTIONS ---
+    function formatDate(date) {
+        return date.toLocaleDateString('en-GB');
+    }
+
+    function addDays(date, days) {
+        const result = new Date(date);
+        result.setDate(result.getDate() + days);
+        return result;
+    }
+
+    function getDisplayDateHeader() {
+        const start = state.currentWeekStart;
+        const end = addDays(start, 4);
+        const options = { day: 'numeric', month: 'short', year: 'numeric' };
+        return `${start.toLocaleDateString('ms-MY', options)} - ${end.toLocaleDateString('ms-MY', options)}`;
+    }
+
+    // --- RENDER FUNCTIONS ---
+
+    function renderHeader() {
+        return `
+        <header class="bg-gradient-to-r from-indigo-600 via-purple-600 to-pink-500 text-white p-6 shadow-xl rounded-b-3xl mb-8">
+            <div class="container mx-auto flex flex-col md:flex-row items-center justify-between">
+            <div class="flex items-center gap-5 mb-4 md:mb-0">
+                <div class="w-24 h-24 bg-white rounded-2xl rotate-3 flex items-center justify-center border-4 border-yellow-300 shadow-lg overflow-hidden p-1">
+                <img src="https://i.postimg.cc/W4vLfYrm/LOGO-SKSE-utk-background-putih-(2).jpg" alt="Logo Sekolah" class="w-full h-full object-contain" />
+                </div>
+                <div>
+                <h1 class="text-3xl font-extrabold uppercase tracking-wide drop-shadow-md">${SCHOOL_NAME}</h1>
+                <div class="flex items-center gap-2 mt-1">
+                    <span class="bg-white/20 px-3 py-1 rounded-full text-sm font-medium backdrop-blur-sm border border-white/30 flex items-center gap-2">
+                    <i data-lucide="cloud" width="14"></i> Sistem Online (Supabase)
+                    </span>
+                    ${state.isLoading ? '<span class="text-xs animate-pulse bg-yellow-400 text-black px-2 py-0.5 rounded font-bold">Loading...</span>' : ''}
+                </div>
+                </div>
+            </div>
+            <div class="text-right hidden md:block bg-white/10 p-3 rounded-xl backdrop-blur-md border border-white/20">
+                <p class="font-bold text-lg">Sesi Persekolahan 2026</p>
+                <p class="text-xs text-indigo-100 bg-indigo-800/50 px-2 py-1 rounded inline-block mt-1">Mod Guru</p>
+            </div>
+            </div>
+        </header>`;
+    }
+
+    function renderViewToggle() {
+        const btnClass = (active) => `flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-bold transition-all ${active ? 'text-white shadow-md' : 'text-gray-500 hover:bg-gray-50'}`;
+        const bgClass = (mode) => {
+            if (state.viewMode === mode) return mode === 'reports' ? 'bg-rose-600' : 'bg-indigo-600';
+            return '';
+        }
+        return `
+        <div class="mb-4 flex justify-end">
+            <div class="bg-white p-1.5 rounded-xl border border-gray-200 shadow-sm flex gap-1">
+                <button onclick="setViewMode('timetable')" class="${btnClass(state.viewMode === 'timetable')} ${bgClass('timetable')}"><i data-lucide="layout-grid" width="18"></i> Jadual</button>
+                <button onclick="setViewMode('month')" class="${btnClass(state.viewMode === 'month')} ${bgClass('month')}"><i data-lucide="calendar" width="18"></i> Kalendar</button>
+                <button onclick="setViewMode('reports')" class="${btnClass(state.viewMode === 'reports')} ${bgClass('reports')}"><i data-lucide="bar-chart-3" width="18"></i> Laporan</button>
+            </div>
+        </div>`;
+    }
+
+    function renderRoomSelector() {
+        let html = `
+        <div class="mb-10">
+            <h2 class="text-2xl font-black mb-6 flex items-center gap-3 text-indigo-900 px-2">
+                <span class="bg-yellow-400 text-indigo-900 p-1.5 rounded-lg shadow-sm border-2 border-indigo-900"><i data-lucide="check-circle" width="24" stroke-width="3"></i></span> Pilih Lokasi
+            </h2>
+            <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">`;
+        ROOMS.forEach(room => {
+            const isSelected = state.selectedRoom.id === room.id && state.viewMode !== 'reports';
+            const baseClass = "relative overflow-hidden group flex flex-col items-center justify-center p-5 rounded-2xl transition-all duration-300 border-b-4 cursor-pointer";
+            const activeClass = isSelected 
+                ? `${room.color} shadow-lg scale-105 border-transparent ring-2 ring-offset-2 ring-indigo-400`
+                : 'bg-white border-gray-200 text-gray-500 hover:bg-white hover:border-gray-300 hover:shadow-md hover:-translate-y-1';
+            const iconBg = isSelected ? 'bg-white shadow-inner' : 'bg-gray-100 group-hover:bg-indigo-50';
+            const iconColor = isSelected ? '' : 'text-gray-400 group-hover:text-indigo-500';
+            html += `
+                <button onclick="selectRoom('${room.id}')" class="${baseClass} ${activeClass}">
+                    <div class="p-4 rounded-2xl mb-3 transition-colors duration-300 ${iconBg}"><i data-lucide="${room.icon}" class="${iconColor}" width="24" height="24"></i></div>
+                    <span class="text-sm font-bold text-center leading-tight ${isSelected ? '' : 'text-gray-600'}">${room.name}</span>
+                </button>`;
+        });
+        html += `</div></div>`;
+        return html;
+    }
+
+    function renderTimetable() {
+        const headerColor = state.selectedRoom.headerColor;
+        let html = `
+        <div class="bg-white rounded-3xl shadow-xl overflow-hidden border border-gray-100 ring-1 ring-gray-200 relative animate-fade-in">
+            <div class="p-6 md:p-8 flex flex-col md:flex-row justify-between items-center gap-6 text-white ${headerColor}">
+                <div class="text-center md:text-left">
+                    <h2 class="text-3xl font-black tracking-tight drop-shadow-sm flex items-center gap-3 justify-center md:justify-start"><i data-lucide="${state.selectedRoom.icon}"></i> ${state.selectedRoom.name}</h2>
+                    <p class="text-white/90 font-medium mt-2 bg-white/20 inline-block px-3 py-1 rounded-full text-sm">Paparan Jadual Mingguan</p>
+                </div>
+                <div class="flex items-center bg-white rounded-xl p-1.5 shadow-lg shadow-black/10">
+                    <button onclick="changeWeek(-1)" class="p-2 hover:bg-gray-100 text-indigo-700 rounded-lg transition-colors"><i data-lucide="chevron-left" width="24"></i></button>
+                    <div class="px-6 font-bold text-gray-800 min-w-[220px] text-center text-lg">${getDisplayDateHeader()}</div>
+                    <button onclick="changeWeek(1)" class="p-2 hover:bg-gray-100 text-indigo-700 rounded-lg transition-colors"><i data-lucide="chevron-right" width="24"></i></button>
+                </div>
+            </div>
+            <div class="overflow-x-auto">
+                <table class="w-full min-w-[1200px] border-collapse">
+                    <thead>
+                        <tr>
+                            <th class="p-5 w-40 bg-gray-50 border-b-2 border-gray-100 text-gray-500 font-extrabold text-center sticky left-0 z-20 shadow-[4px_0_12px_-4px_rgba(0,0,0,0.1)] uppercase tracking-wider text-sm">HARI / MASA</th>
+                            ${PERIODS.map(p => `<th class="p-3 border-b-2 border-gray-100 text-center bg-gray-50/50 w-32"><div class="bg-white border border-gray-200 rounded-lg py-1 px-2 inline-block shadow-sm"><div class="font-black text-indigo-900 text-sm">#${p}</div></div></th>`).join('')}
+                        </tr>
+                    </thead>
+                    <tbody>`;
+        DAYS.forEach((day, index) => {
+            const currentDate = addDays(state.currentWeekStart, index);
+            const dateStr = formatDate(currentDate);
+            html += `
+                <tr class="group">
+                    <td class="p-4 border-r-2 border-gray-100 bg-white sticky left-0 z-10 shadow-[4px_0_12px_-4px_rgba(0,0,0,0.05)]">
+                        <div class="flex flex-col items-center">
+                            <span class="font-black text-gray-800 text-lg tracking-tight">${day}</span>
+                            <span class="text-xs font-bold text-indigo-500 bg-indigo-50 px-2 py-0.5 rounded-md mt-1 border border-indigo-100">${dateStr}</span>
+                        </div>
+                    </td>`;
+            PERIODS.forEach(period => {
+                const booking = getBooking(state.selectedRoom.id, dateStr, period);
+                const cellClass = booking 
+                    ? 'bg-gradient-to-br from-indigo-500 to-purple-600 text-white shadow-md hover:shadow-lg hover:from-indigo-600 hover:to-purple-700 border-0' 
+                    : 'bg-gray-50/50 hover:bg-green-50 text-gray-400 hover:text-green-600 border-2 border-dashed border-gray-200 hover:border-green-300';
+                const content = booking 
+                    ? `<div class="absolute top-0 right-0 p-1 opacity-20"><i data-lucide="check-circle" width="40"></i></div><div class="font-bold text-sm truncate w-full z-10 leading-tight mb-1">${booking.kelas}</div><div class="text-xs font-medium opacity-90 truncate w-full z-10 bg-black/20 px-1.5 py-0.5 rounded inline-block self-start mb-1">${booking.subjek}</div><div class="text-[10px] uppercase tracking-wide opacity-80 truncate w-full z-10 font-semibold">${booking.guru}</div>`
+                    : `<div class="w-full h-full flex flex-col items-center justify-center gap-1 opacity-0 hover:opacity-100 transition-opacity duration-200"><div class="bg-green-100 p-2 rounded-full text-green-600"><i data-lucide="plus" width="20" stroke-width="3"></i></div><span class="text-[10px] font-bold uppercase tracking-wide text-green-600">Tempah</span></div>`;
+                html += `
+                    <td class="p-2 border border-gray-100 h-28 relative bg-white">
+                        <button onclick="openModal('${day}', '${dateStr}', ${period})" class="w-full h-full rounded-xl p-3 text-left transition-all duration-300 flex flex-col justify-center relative overflow-hidden group-hover:scale-[1.02] ${cellClass}">
+                            ${content}
+                        </button>
+                    </td>`;
+            });
+            html += `</tr>`;
+        });
+        html += `</tbody></table></div></div>`;
+        return html;
+    }
+
+    function renderMonthView() {
+        const year = state.calendarMonth.getFullYear();
+        const month = state.calendarMonth.getMonth();
+        const daysInMonth = new Date(year, month + 1, 0).getDate();
+        const firstDay = new Date(year, month, 1).getDay();
+        const blanks = Array(firstDay).fill(null);
+        const days = Array.from({ length: daysInMonth }, (_, i) => i + 1);
+
+        let html = `
+        <div class="bg-white rounded-3xl shadow-xl overflow-hidden border border-gray-100 ring-1 ring-gray-200 animate-fade-in">
+            <div class="p-6 flex justify-between items-center text-white ${state.selectedRoom.headerColor}">
+                <h2 class="text-2xl font-black flex items-center gap-3"><i data-lucide="calendar" width="28"></i> ${MONTH_NAMES[month]} ${year}</h2>
+                <div class="flex gap-2">
+                    <button onclick="changeCalendarMonth(-1)" class="p-2 hover:bg-white/20 rounded-lg transition"><i data-lucide="chevron-left" width="24"></i></button>
+                    <button onclick="changeCalendarMonth(1)" class="p-2 hover:bg-white/20 rounded-lg transition"><i data-lucide="chevron-right" width="24"></i></button>
+                </div>
+            </div>
+            <div class="grid grid-cols-7 border-b border-gray-200 bg-gray-50">
+                ${['Ahad', 'Isnin', 'Selasa', 'Rabu', 'Khamis', 'Jumaat', 'Sabtu'].map(d => `<div class="p-4 text-center font-bold text-gray-500 text-sm uppercase tracking-wider">${d}</div>`).join('')}
+            </div>
+            <div class="grid grid-cols-7 bg-gray-200 gap-px border-b border-gray-200">`;
+        blanks.forEach(() => { html += `<div class="bg-gray-50 h-32 md:h-40"></div>`; });
+        days.forEach(day => {
+            const dateStr = `${String(day).padStart(2, '0')}/${String(month + 1).padStart(2, '0')}/${year}`;
+            const dayBookings = state.bookings.filter(b => b.room_id === state.selectedRoom.id && b.date_str === dateStr).sort((a, b) => a.period - b.period);
+            const isToday = new Date().getDate() === day && new Date().getMonth() === month && new Date().getFullYear() === year;
+            html += `
+            <div onclick="handleDateClick(${day})" class="bg-white h-32 md:h-40 p-2 relative hover:bg-indigo-50 transition cursor-pointer group flex flex-col">
+                <div class="w-7 h-7 flex items-center justify-center rounded-full text-sm font-bold mb-1 ${isToday ? 'bg-indigo-600 text-white shadow-md' : 'text-gray-700 group-hover:bg-white group-hover:text-indigo-600'}">${day}</div>
+                <div class="flex-1 overflow-y-auto space-y-1 custom-scrollbar">
+                    ${dayBookings.slice(0, 3).map(b => `<div class="text-[10px] bg-indigo-100 text-indigo-800 px-1.5 py-0.5 rounded border border-indigo-200 truncate"><span class="font-bold">#${b.period}</span> ${b.kelas}</div>`).join('')}
+                </div>
+                ${dayBookings.length > 3 ? `<div class="text-[10px] text-gray-400 text-center mt-1">+ ${dayBookings.length - 3} lagi</div>` : ''}
+            </div>`;
+        });
+        html += `</div>
+            <div class="p-4 bg-gray-50 text-center text-sm text-gray-500 italic">* Klik pada tarikh untuk melihat paparan jadual mingguan.</div>
+        </div>`;
+        return html;
+    }
+
+    function renderReports() {
+        const allBookings = state.bookings;
+        const roomCounts = {};
+        ROOMS.forEach(r => roomCounts[r.id] = 0);
+        allBookings.forEach(b => { if (roomCounts[b.room_id] !== undefined) roomCounts[b.room_id]++; });
+        const roomStats = Object.entries(roomCounts).map(([id, count]) => ({ name: ROOMS.find(r => r.id === id)?.name || id, count, color: ROOMS.find(r => r.id === id)?.color.split(' ')[0] })).sort((a, b) => b.count - a.count);
+        const teacherCounts = {};
+        allBookings.forEach(b => { const name = b.guru.trim(); teacherCounts[name] = (teacherCounts[name] || 0) + 1; });
+        const teacherStats = Object.entries(teacherCounts).map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count).slice(0, 5);
+        const periodCounts = {};
+        PERIODS.forEach(p => periodCounts[p] = 0);
+        allBookings.forEach(b => { periodCounts[b.period] = (periodCounts[b.period] || 0) + 1; });
+        const periodStats = Object.entries(periodCounts).map(([period, count]) => ({ period: parseInt(period), count })).sort((a, b) => b.count - a.count).slice(0, 6);
+        const maxRoomCount = Math.max(...roomStats.map(r => r.count), 1);
+
+        let html = `
+        <div class="space-y-6 animate-fade-in">
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
+                <div class="bg-gradient-to-br from-indigo-500 to-purple-600 text-white p-6 rounded-3xl shadow-lg flex items-center justify-between">
+                    <div><p class="text-indigo-100 font-medium mb-1">Jumlah Tempahan</p><h3 class="text-4xl font-black">${allBookings.length}</h3></div>
+                    <div class="bg-white/20 p-3 rounded-2xl"><i data-lucide="trending-up" width="32"></i></div>
+                </div>
+                <div class="bg-white p-6 rounded-3xl shadow-lg border border-gray-100 flex items-center justify-between">
+                    <div><p class="text-gray-500 font-medium mb-1">Guru Paling Aktif</p><h3 class="text-2xl font-bold text-gray-800 truncate max-w-[150px]">${teacherStats[0]?.name || '-'}</h3><p class="text-xs text-green-600 font-bold bg-green-50 px-2 py-0.5 rounded-full inline-block mt-1">${teacherStats[0]?.count || 0} Tempahan</p></div>
+                    <div class="bg-yellow-100 text-yellow-600 p-3 rounded-2xl"><i data-lucide="trophy" width="32"></i></div>
+                </div>
+                <div class="bg-white p-6 rounded-3xl shadow-lg border border-gray-100 flex items-center justify-between">
+                    <div><p class="text-gray-500 font-medium mb-1">Bilik Paling Popular</p><h3 class="text-2xl font-bold text-gray-800 truncate max-w-[150px]">${roomStats[0]?.name || '-'}</h3><p class="text-xs text-blue-600 font-bold bg-blue-50 px-2 py-0.5 rounded-full inline-block mt-1">${roomStats[0]?.count || 0} Tempahan</p></div>
+                    <div class="bg-blue-100 text-blue-600 p-3 rounded-2xl"><i data-lucide="pie-chart" width="32"></i></div>
+                </div>
+            </div>
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                <div class="bg-white p-8 rounded-3xl shadow-xl border border-gray-100">
+                    <h3 class="text-xl font-bold text-gray-800 mb-6 flex items-center gap-2"><i data-lucide="bar-chart-3" class="text-indigo-500"></i> Statistik Mengikut Bilik</h3>
+                    <div class="space-y-4">${roomStats.map(stat => `<div class="group"><div class="flex justify-between text-sm font-medium mb-1 text-gray-600"><span>${stat.name}</span><span class="font-bold text-gray-800">${stat.count}</span></div><div class="w-full bg-gray-100 rounded-full h-3 overflow-hidden"><div class="h-full rounded-full transition-all duration-1000 ease-out ${stat.color || 'bg-gray-400'}" style="width: ${(stat.count / maxRoomCount) * 100}%; background-color: ${stat.count > 0 ? '' : '#e5e7eb'}"></div></div></div>`).join('')}</div>
+                </div>
+                <div class="bg-white p-8 rounded-3xl shadow-xl border border-gray-100">
+                    <h3 class="text-xl font-bold text-gray-800 mb-6 flex items-center gap-2"><i data-lucide="users" class="text-green-500"></i> Top 5 Guru Aktif</h3>
+                    <div class="space-y-4">
+                        ${teacherStats.map((teacher, index) => {
+                            const badgeColor = index === 0 ? 'bg-yellow-100 text-yellow-700 border border-yellow-200' : index === 1 ? 'bg-gray-100 text-gray-700 border border-gray-200' : index === 2 ? 'bg-orange-100 text-orange-800 border border-orange-200' : 'bg-blue-50 text-blue-600';
+                            return `<div class="flex items-center gap-4 p-3 hover:bg-gray-50 rounded-xl transition-colors border border-transparent hover:border-gray-100"><div class="w-10 h-10 rounded-full flex items-center justify-center font-bold text-lg shadow-sm ${badgeColor}">${index + 1}</div><div class="flex-1"><h4 class="font-bold text-gray-800">${teacher.name}</h4><div class="w-full bg-gray-100 h-1.5 rounded-full mt-2 overflow-hidden"><div class="bg-green-500 h-full rounded-full" style="width: ${(teacher.count / (teacherStats[0]?.count || 1)) * 100}%"></div></div></div><div class="text-right"><span class="block text-xl font-black text-gray-800">${teacher.count}</span><span class="text-[10px] uppercase text-gray-400 font-bold tracking-wider">Slot</span></div></div>`;
+                        }).join('')}
+                    </div>
+                </div>
+            </div>
+            <div class="bg-white p-8 rounded-3xl shadow-xl border border-gray-100">
+                <h3 class="text-xl font-bold text-gray-800 mb-6 flex items-center gap-2"><i data-lucide="calendar" class="text-rose-500"></i> Waktu Paling Popular</h3>
+                <div class="grid grid-cols-2 md:grid-cols-6 gap-4">
+                    ${periodStats.map(stat => `<div class="bg-gray-50 rounded-2xl p-4 text-center border border-gray-100 hover:border-rose-200 hover:bg-rose-50 transition-colors group"><span class="text-xs text-gray-400 font-bold uppercase tracking-wide block mb-1">Masa</span><div class="text-2xl font-black text-gray-800 group-hover:text-rose-600">#${stat.period}</div><div class="mt-2 text-xs font-medium bg-white px-2 py-1 rounded-full shadow-sm text-gray-600 border border-gray-100">${stat.count} Tempahan</div></div>`).join('')}
+                </div>
+            </div>
+        </div>`;
+        return html;
+    }
+
+    function renderModal() {
+        if (!state.modal.isOpen) return '';
+        const currentBooking = getBooking(state.selectedRoom.id, state.modal.date, state.modal.period);
+        const title = currentBooking ? 'Kemaskini Tempahan' : 'Tempahan Baru';
+        const icon = currentBooking ? 'edit-3' : 'plus';
+        const formGuru = currentBooking ? currentBooking.guru : '';
+        const formKelas = currentBooking ? currentBooking.kelas : '';
+        const formSubjek = currentBooking ? currentBooking.subjek : '';
+
+        return `
+        <div class="fixed inset-0 z-50 flex items-center justify-center bg-gray-900/60 backdrop-blur-sm p-4 animate-fade-in">
+            <div class="bg-white rounded-3xl shadow-2xl w-full max-w-md overflow-hidden transform transition-all scale-100 border-4 border-white">
+                <div class="p-5 flex justify-between items-center text-white bg-gradient-to-r from-indigo-500 to-purple-600">
+                    <h3 class="font-bold text-xl flex items-center gap-2"><i data-lucide="${icon}" width="20"></i> ${title}</h3>
+                    <button onclick="closeModal()" class="hover:bg-white/20 p-2 rounded-full transition-colors"><i data-lucide="x" width="24"></i></button>
+                </div>
+                <div class="p-6 bg-indigo-50 border-b border-indigo-100">
+                    <div class="flex items-center justify-between">
+                        <div class="flex flex-col"><span class="text-xs font-bold text-indigo-400 uppercase tracking-wider mb-1">Tarikh</span><span class="text-lg font-bold text-indigo-900">${state.modal.day}</span><span class="text-sm text-indigo-600">${state.modal.date}</span></div>
+                        <div class="text-right flex flex-col items-end"><span class="text-xs font-bold text-indigo-400 uppercase tracking-wider mb-1">Masa</span><span class="bg-white px-3 py-1 rounded-lg font-bold text-indigo-600 shadow-sm border border-indigo-100">Ke-${state.modal.period}</span></div>
+                    </div>
+                    <div class="mt-3 pt-3 border-t border-indigo-100 flex items-center gap-2 text-sm font-medium text-gray-500"><span class="w-2 h-2 rounded-full bg-green-500"></span>${state.selectedRoom.name}</div>
+                </div>
+                <form onsubmit="handleFormSubmit(event)" class="p-6 space-y-5">
+                    <div><label class="block text-sm font-bold text-gray-700 mb-2">Nama Guru</label><div class="relative"><input required type="text" id="input-guru" value="${formGuru}" placeholder="Contoh: Cikgu Ahmad" class="w-full pl-4 pr-4 py-3 bg-gray-50 border-2 border-gray-200 rounded-xl focus:ring-4 focus:ring-indigo-100 focus:border-indigo-500 outline-none transition-all font-medium text-gray-700"></div></div>
+                    <div class="grid grid-cols-2 gap-5">
+                        <div><label class="block text-sm font-bold text-gray-700 mb-2">Kelas</label><div class="relative"><select required id="input-kelas" class="w-full pl-3 pr-8 py-3 bg-gray-50 border-2 border-gray-200 rounded-xl focus:ring-4 focus:ring-indigo-100 focus:border-indigo-500 outline-none transition-all font-medium text-gray-700 appearance-none cursor-pointer"><option value="" disabled ${!formKelas ? 'selected' : ''}>Pilih Kelas</option>${CLASS_OPTIONS.map(c => `<option value="${c}" ${formKelas === c ? 'selected' : ''}>${c}</option>`).join('')}</select><div class="absolute inset-y-0 right-0 flex items-center px-2 pointer-events-none text-gray-500"><i data-lucide="chevron-right" class="rotate-90" width="16"></i></div></div></div>
+                        <div><label class="block text-sm font-bold text-gray-700 mb-2">Subjek</label><div class="relative"><select required id="input-subjek" class="w-full pl-3 pr-8 py-3 bg-gray-50 border-2 border-gray-200 rounded-xl focus:ring-4 focus:ring-indigo-100 focus:border-indigo-500 outline-none transition-all font-medium text-gray-700 appearance-none cursor-pointer"><option value="" disabled ${!formSubjek ? 'selected' : ''}>Pilih Subjek</option>${SUBJECT_OPTIONS.map(s => `<option value="${s}" ${formSubjek === s ? 'selected' : ''}>${s}</option>`).join('')}</select><div class="absolute inset-y-0 right-0 flex items-center px-2 pointer-events-none text-gray-500"><i data-lucide="chevron-right" class="rotate-90" width="16"></i></div></div></div>
+                    </div>
+                    <div class="flex gap-3 mt-8 pt-2">
+                        ${currentBooking ? `<button type="button" onclick="handleDelete()" class="flex-1 py-3 bg-rose-100 text-rose-600 rounded-xl hover:bg-rose-200 font-bold flex items-center justify-center gap-2 transition-all transform hover:scale-[1.02] active:scale-95"><i data-lucide="trash-2" width="18"></i> Padam</button>` : ''}
+                        <button type="submit" class="flex-1 py-3 bg-gradient-to-r from-indigo-600 to-purple-600 text-white rounded-xl hover:shadow-lg font-bold shadow-md transition-all transform hover:scale-[1.02] active:scale-95 flex items-center justify-center gap-2">${currentBooking ? 'Simpan Perubahan' : 'Tempah Sekarang'}</button>
+                    </div>
+                </form>
+            </div>
+        </div>`;
+    }
+
+    function renderApp() {
+        const appContainer = document.getElementById('app-container');
+        const modalContainer = document.getElementById('modal-container');
+        let mainContent = '';
+        if (state.viewMode === 'reports') mainContent = renderReports();
+        else if (state.viewMode === 'timetable') mainContent = renderTimetable();
+        else mainContent = renderMonthView();
+        appContainer.innerHTML = `${renderHeader()}<main class="container mx-auto px-4 max-w-7xl">${renderViewToggle()}${renderRoomSelector()}${mainContent}</main>`;
+        modalContainer.innerHTML = renderModal();
+        lucide.createIcons();
+    }
+
+    // --- EVENT HANDLERS ---
+    
+    window.setViewMode = (mode) => { state.viewMode = mode; renderApp(); };
+    window.selectRoom = (roomId) => { state.selectedRoom = ROOMS.find(r => r.id === roomId); if (state.viewMode === 'reports') state.viewMode = 'timetable'; renderApp(); };
+    window.changeWeek = (weeks) => { const newDate = new Date(state.currentWeekStart); newDate.setDate(newDate.getDate() + (weeks * 7)); state.currentWeekStart = newDate; renderApp(); };
+    window.changeCalendarMonth = (direction) => { const newDate = new Date(state.calendarMonth); newDate.setMonth(newDate.getMonth() + direction); state.calendarMonth = newDate; renderApp(); };
+    window.handleDateClick = (day) => {
+        const year = state.calendarMonth.getFullYear();
+        const month = state.calendarMonth.getMonth();
+        const clickedDate = new Date(year, month, day);
+        const dayOfWeek = clickedDate.getDay();
+        const diffToMonday = (dayOfWeek === 0 ? -6 : 1) - dayOfWeek;
+        const monday = new Date(clickedDate);
+        monday.setDate(clickedDate.getDate() + diffToMonday);
+        state.currentWeekStart = monday;
+        state.viewMode = 'timetable';
+        renderApp();
+    };
+
+    window.openModal = (dayName, dateStr, period) => { state.modal = { isOpen: true, day: dayName, date: dateStr, period: period }; renderApp(); };
+    window.closeModal = () => { state.modal.isOpen = false; renderApp(); };
+
+    // --- LOGIK SIMPAN KE SUPABASE (DATABASE) ---
+    window.handleFormSubmit = async (e) => {
+        e.preventDefault();
+        const guru = document.getElementById('input-guru').value;
+        const kelas = document.getElementById('input-kelas').value;
+        const subjek = document.getElementById('input-subjek').value;
+
+        // 1. Padam tempahan lama (jika wujud)
+        await supabase
+            .from('bookings')
+            .delete()
+            .match({
+                room_id: state.selectedRoom.id,
+                date_str: state.modal.date,
+                period: state.modal.period
+            });
+
+        // 2. Masukkan tempahan baru
+        const { error } = await supabase
+            .from('bookings')
+            .insert({
+                room_id: state.selectedRoom.id,
+                date_str: state.modal.date,
+                period: state.modal.period,
+                guru: guru,
+                kelas: kelas,
+                subjek: subjek
+            });
+
+        if (error) {
+            alert("Gagal menyimpan data: " + error.message);
+        } else {
+            loadData();
+            closeModal();
+        }
+    };
+
+    window.handleDelete = async () => {
+        if(!confirm("Adakah anda pasti mahu memadam tempahan ini?")) return;
+
+        const { error } = await supabase
+            .from('bookings')
+            .delete()
+            .match({
+                room_id: state.selectedRoom.id,
+                date_str: state.modal.date,
+                period: state.modal.period
+            });
+        
+        if (error) {
+            alert("Gagal memadam data: " + error.message);
+        } else {
+            loadData();
+            closeModal();
+        }
+    };
+
+    // --- INIT ---
+    loadData();
+    renderApp();
+
+</script>
+</body>
+</html>
